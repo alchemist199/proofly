@@ -1,0 +1,411 @@
+// QUESTFLOW database schema (Prisma).
+// Provider: postgresql (see .env DATABASE_URL).
+// One-line local-dev fallback if Postgres is unavailable:
+//   change `provider = "postgresql"` to `provider = "sqlite"`
+//   and DATABASE_URL to `file:./dev.db`, then run `npx prisma db push`.
+// Models follow master prompt section 14, plus RaffleEntry, which
+// encodes the user-ordered raffle rule: after a quest is verified the
+// proofer pays a fixed 1 GNOT fee to Proofly to enter the raffle.
+// The fee never goes to the prize pool; the prize is fixed and funded
+// by the creator upfront. Gas sponsorship is a per-campaign budget
+// the creator deposits (gasBudgetGnot); gasless only while it lasts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  // Prisma 7: connection URL lives in prisma.config.ts, not here.
+}
+
+enum Role {
+  HUNTER
+  CREATOR
+  ADMIN
+}
+
+enum CampaignStatus {
+  DRAFT
+  PENDING_REVIEW
+  ACTIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum QuestType {
+  SOCIAL
+  ONCHAIN
+  KNOWLEDGE
+  CONTRIBUTION
+}
+
+enum VerificationType {
+  AUTOMATIC
+  MANUAL
+}
+
+enum SubmissionStatus {
+  NOT_STARTED
+  SUBMITTED
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+  REWARD_ELIGIBLE
+  CLAIMED
+}
+
+enum ClaimStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum FeeDestination {
+  PLATFORM
+  POOL
+  CREATOR
+}
+
+enum RewardToken {
+  GNOT
+  USDC
+  USDT
+  WHITELIST
+}
+
+enum RewardType {
+  LUCKY_DRAW
+  FCFS
+  OPEN_TO_ALL
+  RANKING
+}
+
+enum PlatformFeeMethod {
+  GNOT
+  STABLE
+}
+
+enum FraudRisk {
+  NORMAL
+  SUSPICIOUS
+  UNDER_REVIEW
+  RESTRICTED
+}
+
+model User {
+  id            String      @id @default(cuid())
+  username      String      @unique
+  email         String?     @unique
+  walletAddress String      @unique
+  role          Role        @default(HUNTER)
+  xp            Int         @default(0)
+  level         Int         @default(1)
+  fraudRisk     FraudRisk   @default(NORMAL)
+  createdAt     DateTime    @default(now())
+  projects      Project[]
+  campaigns     Campaign[]  @relation("CampaignCreator")
+  participations Participation[]
+  submissions   Submission[]
+  claims        Claim[]
+  raffleEntries RaffleEntry[]
+  auditLogs     AuditLog[]  @relation("AuditActor")
+
+  @@index([walletAddress])
+}
+
+model Project {
+  id            String     @id @default(cuid())
+  name          String
+  description   String
+  logo          String?
+  // Project banner uploaded by the creator in the quest form
+  // (client-downscaled JPEG data URL, same pattern as profile
+  // photos). Null means no banner: pages show their default.
+  bannerUrl     String?
+  // Banner crop position, CSS object-position like "50% 30%".
+  // Null means centered (50% 50%). Stored with the project so the
+  // creator's chosen crop survives every save.
+  bannerPosition String?
+  ownerId       String
+  walletAddress String
+  owner         User       @relation(fields: [ownerId], references: [id])
+  campaigns     Campaign[]
+  createdAt     DateTime   @default(now())
+
+  @@index([ownerId])
+}
+
+model Campaign {
+  id               String         @id @default(cuid())
+  projectId        String
+  creatorId        String
+  title            String
+  description      String
+  bannerImage      String?
+  category         String
+  rewardPoolGnot   Decimal        @db.Decimal(20, 6)
+  rewardToken      RewardToken    @default(GNOT)
+  // How the reward is handed out. LUCKY_DRAW is the raffle: winners
+  // are drawn at the end. The other types are recorded with the
+  // campaign; distribution is Phase 5, never faked by the UI.
+  rewardType       RewardType     @default(LUCKY_DRAW)
+  // Platform fee the creator picks at publish time. STABLE means $15
+  // in USDC or USDT on an EVM network; GNOT means $12.50 in GNOT
+  // (discounted). platformFeeUsd is 15 or 12.50, platformFeeGnot is
+  // the GNOT amount for the GNOT choice, null for STABLE and when the
+  // live price was unknown. v1 only RECORDS the choice; no payment
+  // moves on-chain at publish (Phase 5/6 realm).
+  platformFeeMethod PlatformFeeMethod?
+  platformFeeUsd   Decimal?       @db.Decimal(20, 6)
+  platformFeeGnot  Decimal?       @db.Decimal(20, 6)
+  // On-chain payment proof, set by publish once the payment is
+  // verified on-chain. evmChainId is the EVM network the pool/fee
+  // were paid on (84532 Base Sepolia or 11155111 Eth Sepolia, testnet
+  // only). depositTxHash is the GNOT Deposit tx on Onyx, or the EVM
+  // pool transfer hash. feeTxHash is the EVM fee transfer hash
+  // (null on the GNOT path, where the fee rides in the Deposit tx).
+  evmChainId       Int?
+  depositTxHash    String?
+  feeTxHash        String?
+  // Extra rewards beyond the token pool: NFT, Discord role, points.
+  // Stored as JSON, e.g. { nft: { name, link }, discordRole:
+  // { server, role }, points: 100 }. Null when unused.
+  rewardExtras     Json?
+  // Optional join requirements, a plain list of lines the creator
+  // writes ("Hold 100 GNOT", "Joined before 1 Dec"). Blank means
+  // everyone can join. Stored as JSON string array.
+  eligibility      Json?
+  // How many winners split the pool. Per-winner amount is pool /
+  // winnerCount. WHITELIST campaigns use this as the number of spots.
+  winnerCount      Int            @default(50)
+  // True once the draw has happened. Until then every proofer sees
+  // "waiting", never a fake win or loss.
+  winnersAnnounced Boolean        @default(false)
+  // When the draw happened. Winners have 14 days from this date to
+  // claim; after that the reward goes back to Proofly. Set by the draw
+  // (Phase 5), never by the UI.
+  drawnAt          DateTime?
+  raffleFeeGnot    Decimal        @db.Decimal(20, 6)
+  feeDestination   FeeDestination @default(PLATFORM)
+  gasBudgetGnot    Decimal        @db.Decimal(20, 6) @default(0)
+  status           CampaignStatus @default(DRAFT)
+  startDate        DateTime
+  endDate          DateTime
+  createdAt        DateTime       @default(now())
+  project          Project        @relation(fields: [projectId], references: [id])
+  creator          User           @relation("CampaignCreator", fields: [creatorId], references: [id])
+  quests           Quest[]
+  participations   Participation[]
+  submissions      Submission[]
+  claims           Claim[]
+  raffleEntries    RaffleEntry[]
+
+  @@index([projectId])
+  @@index([creatorId])
+  @@index([status])
+}
+
+model Quest {
+  id               String           @id @default(cuid())
+  campaignId       String
+  title            String
+  description      String
+  taskType         QuestType
+  verificationType VerificationType
+  required         Boolean          @default(true)
+  xpReward         Int
+  taskConfig       Json?
+  // Per-task platform config, e.g. { platform: "discord",
+  // inviteUrl, serverName, requireRole, roleName } or
+  // { platform: "x", handle }. The plain-text note in taskConfig
+  // stays the proofer-facing text (and the link QuestChecklist
+  // extracts); taskMeta only carries the structured fields.
+  taskMeta         Json?
+  startDate        DateTime?
+  endDate          DateTime?
+  campaign         Campaign         @relation(fields: [campaignId], references: [id])
+  submissions      Submission[]
+
+  @@index([campaignId])
+}
+
+model Participation {
+  id         String   @id @default(cuid())
+  userId     String
+  campaignId String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+
+  @@unique([userId, campaignId])
+  @@index([campaignId])
+}
+
+model Submission {
+  id                 String           @id @default(cuid())
+  userId             String
+  campaignId         String
+  questId            String
+  evidenceReference  String?
+  evidenceNote       String?
+  verificationMethod String?
+  status             SubmissionStatus @default(NOT_STARTED)
+  reviewerId         String?
+  rejectionReason    String?
+  verifiedAt         DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  user               User             @relation(fields: [userId], references: [id])
+  campaign           Campaign         @relation(fields: [campaignId], references: [id])
+  quest              Quest            @relation(fields: [questId], references: [id])
+
+  @@unique([userId, campaignId, questId])
+  @@index([campaignId, questId])
+  @@index([status])
+}
+
+model RaffleEntry {
+  id         String   @id @default(cuid())
+  userId     String
+  campaignId String
+  feeGnot    Decimal  @db.Decimal(20, 6)
+  feeTxHash  String?  @unique
+  // True only when this entry actually won the draw. Set by the draw
+  // (Phase 5), never by the UI.
+  isWinner   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+  campaign   Campaign @relation(fields: [campaignId], references: [id])
+
+  @@unique([userId, campaignId])
+  @@index([campaignId])
+}
+
+model Claim {
+  id              String      @id @default(cuid())
+  userId          String
+  campaignId      String
+  rewardAmountGnot Decimal    @db.Decimal(20, 6)
+  transactionHash String?     @unique
+  status          ClaimStatus @default(PENDING)
+  // EVM payout instruction, set when a USDC/USDT win is claimed.
+  // The platform sends the payout to this address on this network
+  // in this token; the claim only turns PAID once that transfer is
+  // verified on-chain (POST claim/verify). Null for GNOT/whitelist.
+  payoutEvmAddress String?
+  payoutToken      String?
+  payoutChainId    Int?
+  createdAt       DateTime    @default(now())
+  user            User        @relation(fields: [userId], references: [id])
+  campaign        Campaign    @relation(fields: [campaignId], references: [id])
+
+  @@index([userId])
+  @@index([campaignId])
+}
+
+enum StakeStatus {
+  ACTIVE
+  WITHDRAWN
+}
+
+// GNOT stake (v1, 2026-12-01): one row per wallet, keyed by the GNOT
+// address. v1 is a database record only: no GNOT moves on-chain and
+// nothing is locked. Real on-chain locking needs a new realm contract
+// (Phase 6). A stake of at least MIN_STAKE_GNOT (500) waives the 1 GNOT
+// raffle fee on every campaign (see lib/stake.ts). Withdraw is flexible:
+// any time, no lockup, full amount out.
+model Stake {
+  id            String      @id @default(cuid())
+  walletAddress String      @unique
+  amount        Decimal     @db.Decimal(20, 6)
+  status        StakeStatus @default(ACTIVE)
+  stakedAt      DateTime    @default(now())
+  unstakedAt    DateTime?
+  unstakeFeeGnot Decimal?   @db.Decimal(20, 6)
+  // On-chain proof: the Onyx tx hash of the Stake call that funded
+  // this row, and of the Unstake call that closed it. Null only for
+  // rows written before on-chain staking shipped.
+  stakeTxHash   String?
+  unstakeTxHash String?
+  updatedAt     DateTime    @updatedAt
+
+  @@index([walletAddress])
+  @@index([status])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// X (Twitter) account bound to a proofer's GNOT wallet, for automatic
+// follow checks. One X account per wallet. Tokens are stored server-side
+// so the proofer never pastes one into the browser; they are never
+// logged and never sent to the client. Known limitation: tokens sit in
+// the database as plain text (same trust as the rest of the platform
+// data); encryption at rest is a follow-up, not this build.
+model XAccount {
+  id            String   @id @default(cuid())
+  walletAddress String   @unique
+  xUserId       String   @unique
+  username      String
+  accessToken   String
+  refreshToken  String?
+  scope         String?
+  expiresAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([xUserId])
+}
+
+// Handle -> X user ID cache. Handles change owners rarely, and the
+// lookup costs $0.010 a call on X pay-per-use, so a resolved handle is
+// kept instead of looked up on every Verify click.
+model XHandleCache {
+  handle    String   @id
+  xUserId   String
+  fetchedAt DateTime @default(now())
+}
+
+// Discord account bound to a proofer's GNOT wallet, for automatic
+// server-membership checks. One Discord account per wallet. Same
+// storage rules as XAccount: tokens server-side only, never logged,
+// never sent to the client, plain text in the database (encryption
+// at rest is a follow-up, not this build). Discord OAuth is free:
+// no per-request charge, no credits, only rate limits.
+model DiscordAccount {
+  id            String   @id @default(cuid())
+  walletAddress String   @unique
+  discordUserId String   @unique
+  username      String
+  accessToken   String
+  refreshToken  String?
+  scope         String?
+  expiresAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([discordUserId])
+}
+
+// Invite code -> Discord guild ID cache. Resolving an invite is a
+// public Discord call, but the answer rarely changes, so a resolved
+// code is kept instead of looked up on every Verify click.
+model DiscordInviteCache {
+  code      String   @id
+  guildId   String
+  guildName String?
+  fetchedAt DateTime @default(now())
+}

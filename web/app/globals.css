@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* PROOFLY bright theme (user decisions 2026-12-01):
+   cream #fdf6cf base, black text, JINGGA (orange) hero accent,
+   cyan only as a tiny secondary accent (on-chain states).
+   Light theme is the default; dark mode is optional later.
+   Purple is OUT (looks like Galxe / generic Web3). */
+
+:root {
+  --sk-orange: #f97316;
+  --sk-cyan: #06b6d4;
+  --sk-ink: #111111;
+}
+
+@theme {
+  --color-cream: #fdf6cf;
+  --color-cream-2: #fffbe8;
+  --color-paper: #ffffff;
+  --color-ink: #111111;
+  --color-ink-soft: #4a4a38;
+  --font-display: "Bangers", "Arial Black", sans-serif;
+  --font-sans: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+::selection {
+  background: #f97316;
+  color: #111111;
+}
+
+/* Animated speed strip (landing hero): two identical halves slide
+   left in a seamless loop. */
+.speed-strip-track {
+  display: flex;
+  width: max-content;
+  animation: speed-strip-slide 1.4s linear infinite;
+}
+
+@keyframes speed-strip-slide {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* Halftone dot texture (manga print). */
+.halftone {
+  background-image: radial-gradient(rgba(17, 17, 17, 0.35) 1px, transparent 1.6px);
+  background-size: 12px 12px;
+}
+
+.halftone-light {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.22) 1px, transparent 1.6px);
+  background-size: 12px 12px;
+}
+
+/* Outlined display text for hero background words. */
+.text-outline {
+  -webkit-text-stroke: 3px #111111;
+  color: transparent;
+}
+
+/* Diagonal slash divider, sakuga energy: orange / cyan / ink. */
+.slash {
+  height: 14px;
+  background: linear-gradient(100deg, #f97316 0 42%, #06b6d4 42% 68%, #111111 68% 100%);
+  transform: skewX(-18deg);
+}
+
+/* Respect reduced motion for CSS animations too. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
