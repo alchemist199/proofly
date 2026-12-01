@@ -46,5 +46,5 @@ The app runs on http://localhost:3000. Local dev uses a local Postgres database 
 
 ## Repo layout
 
-- `web/` — the Next.js app
-- `realm/` — the proofly3 realm (Gno), deployed at gno.land/r/g16hucg22xp3nvd95sr7qawwfs5hujwpelcx033j/proofly3
+- `web/` is the Next.js app
+- `realm/` is the proofly3 realm (Gno), deployed at gno.land/r/g16hucg22xp3nvd95sr7qawwfs5hujwpelcx033j/proofly3
