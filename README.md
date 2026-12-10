@@ -18,6 +18,15 @@ Quests can pay out in GNOT, USDC, USDT, or whitelist spots. The claim follows th
 
 Proofers who stake 500 GNOT skip the raffle fee on every quest.
 
+### Fees at a glance
+
+| Fee | Amount |
+|---|---|
+| Platform fee, creator, per quest | $15 flat |
+| Raffle fee, proofer, per quest join | 1 GNOT |
+| Stake to skip the raffle fee | 500 GNOT |
+| Claim window for winners | 14 days |
+
 ## Why no X quest verification yet
 
 X follow verification is built and the login flow is ready, but X charges for API access, so a live check would cost money on every verification. Discord verification is free, so the demo ships with Discord first. The X code stays in the repo, ready to switch on once API credits are topped up.
